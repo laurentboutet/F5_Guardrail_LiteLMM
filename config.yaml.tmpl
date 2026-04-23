@@ -1,0 +1,149 @@
+model_list:
+  - model_name: calypso-openai
+    litellm_params:
+      model: openai/gpt-4o
+      api_key: ${OPENAI_API_KEY}
+
+general_settings:
+  master_key: ${LITELLM_MASTER_KEY}
+
+guardrails:
+  - guardrail_name: f5-request-scan
+    litellm_params:
+      guardrail: custom_code
+      mode: pre_call
+      default_on: false
+      custom_code: |
+        async def apply_guardrail(inputs, request_data, input_type):
+            texts = inputs.get("texts", [])
+            if not texts:
+                return allow()
+
+            metadata = request_data.get("metadata", {}) or {}
+            mode = lower(str(metadata.get("f5_mode", "split")))
+
+            f5_url = "${F5_REQ_URL}"
+            f5_key = "${F5_REQ_KEY}"
+            default_project = "${F5_REQ_PROJECT}"
+            shared_project = "${F5_SHARED_PROJECT}"
+
+            if mode == "single":
+                project = metadata.get("f5_project_override", shared_project)
+            else:
+                project = metadata.get("f5_request_project_override", default_project)
+
+            body = {
+                "input": "\n\n".join(texts),
+                "project": project,
+                "flagOnly": True,
+                "verbose": True,
+                "externalMetadata": {
+                    "litellm_direction": "request",
+                    "litellm_model": str(request_data.get("model", ""))[:255]
+                }
+            }
+
+            disabled = metadata.get("f5_request_disabled")
+            force_enabled = metadata.get("f5_request_force_enabled")
+            config_overrides = metadata.get("f5_request_config_overrides")
+            if disabled:
+                body["disabled"] = disabled
+            if force_enabled:
+                body["forceEnabled"] = force_enabled
+            if config_overrides:
+                body["configOverrides"] = config_overrides
+
+            response = await http_post(
+                f5_url + "/backend/v1/scans",
+                body=body,
+                headers={"Authorization": "Bearer " + f5_key, "Content-Type": "application/json"},
+                timeout=20
+            )
+            if not response["success"]:
+                return block("F5 request scan API error")
+            data = response.get("body", {})
+            result = data.get("result", {}) or {}
+            outcome = lower(str(result.get("outcome", "")))
+            if outcome in ["blocked", "flagged"]:
+                scanner_results = result.get("scannerResults", []) or []
+                if scanner_results:
+                    first = scanner_results[0]
+                    scanner_name = str(first.get("data", {}).get("type", first.get("scannerId", "policy")))
+                    return block("Blocked by F5 request scan: " + scanner_name)
+                return block("Blocked by F5 request scan")
+            if outcome == "redacted":
+                redacted_input = data.get("redactedInput")
+                if redacted_input:
+                    return modify(texts=[redacted_input])
+                return block("Request redacted by F5 but no redacted text returned")
+            return allow()
+
+  - guardrail_name: f5-response-scan
+    litellm_params:
+      guardrail: custom_code
+      mode: post_call
+      default_on: false
+      custom_code: |
+        async def apply_guardrail(inputs, request_data, input_type):
+            texts = inputs.get("texts", [])
+            if not texts:
+                return allow()
+
+            metadata = request_data.get("metadata", {}) or {}
+            mode = lower(str(metadata.get("f5_mode", "split")))
+
+            f5_url = "${F5_RESP_URL}"
+            f5_key = "${F5_RESP_KEY}"
+            default_project = "${F5_RESP_PROJECT}"
+            shared_project = "${F5_SHARED_PROJECT}"
+
+            if mode == "single":
+                project = metadata.get("f5_project_override", shared_project)
+            else:
+                project = metadata.get("f5_response_project_override", default_project)
+
+            body = {
+                "input": "\n\n".join(texts),
+                "project": project,
+                "flagOnly": True,
+                "verbose": True,
+                "externalMetadata": {
+                    "litellm_direction": "response",
+                    "litellm_model": str(request_data.get("model", ""))[:255]
+                }
+            }
+
+            disabled = metadata.get("f5_response_disabled")
+            force_enabled = metadata.get("f5_response_force_enabled")
+            config_overrides = metadata.get("f5_response_config_overrides")
+            if disabled:
+                body["disabled"] = disabled
+            if force_enabled:
+                body["forceEnabled"] = force_enabled
+            if config_overrides:
+                body["configOverrides"] = config_overrides
+
+            response = await http_post(
+                f5_url + "/backend/v1/scans",
+                body=body,
+                headers={"Authorization": "Bearer " + f5_key, "Content-Type": "application/json"},
+                timeout=20
+            )
+            if not response["success"]:
+                return block("F5 response scan API error")
+            data = response.get("body", {})
+            result = data.get("result", {}) or {}
+            outcome = lower(str(result.get("outcome", "")))
+            if outcome in ["blocked", "flagged"]:
+                scanner_results = result.get("scannerResults", []) or []
+                if scanner_results:
+                    first = scanner_results[0]
+                    scanner_name = str(first.get("data", {}).get("type", first.get("scannerId", "policy")))
+                    return block("Blocked by F5 response scan: " + scanner_name)
+                return block("Blocked by F5 response scan")
+            if outcome == "redacted":
+                redacted_output = data.get("redactedInput")
+                if redacted_output:
+                    return modify(texts=[redacted_output])
+                return block("Response redacted by F5 but no redacted text returned")
+            return allow()
