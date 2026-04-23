@@ -8,6 +8,18 @@ cp .env.example .env
 docker compose up --build
 ```
 
+## to test it 
+```bash
+curl -X POST http://localhost:4000/chat/completions \
+  -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "calypso-openai", 
+    "messages": [{"role": "user", "content": "test prompt"}],
+    "guardrails": ["f5-request-scan", "f5-response-scan"]
+  }'
+  ```
+
 ## Notes
 
 - Secrets stay in `.env`.
