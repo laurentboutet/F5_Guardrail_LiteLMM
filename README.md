@@ -8,7 +8,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-## to test it 
+## To test it 
 ```bash
 curl -X POST http://localhost:4000/chat/completions \
   -H "Authorization: Bearer $LITELLM_MASTER_KEY" \
