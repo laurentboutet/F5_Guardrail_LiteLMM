@@ -61,21 +61,53 @@ guardrails:
             )
             if not response["success"]:
                 return block("F5 request scan API error")
+
             data = response.get("body", {})
             result = data.get("result", {}) or {}
             outcome = lower(str(result.get("outcome", "")))
+
             if outcome in ["blocked", "flagged"]:
                 scanner_results = result.get("scannerResults", []) or []
-                if scanner_results:
-                    first = scanner_results[0]
-                    scanner_name = str(first.get("data", {}).get("type", first.get("scannerId", "policy")))
-                    return block("Blocked by F5 request scan: " + scanner_name)
+
+                failed_ids = []
+                seen_ids = {}
+                for item in scanner_results:
+                    item_outcome = lower(str(item.get("outcome", "")))
+                    if item_outcome == "failed":
+                        scanner_id = item.get("scannerId", "")
+                        if scanner_id and scanner_id not in seen_ids:
+                            seen_ids[scanner_id] = item.get("data", {}).get("type", "policy")
+                            failed_ids.append(scanner_id)
+
+                if not failed_ids and scanner_results:
+                    fallback_id = scanner_results[0].get("scannerId", "")
+                    if fallback_id:
+                        seen_ids[fallback_id] = scanner_results[0].get("data", {}).get("type", "policy")
+                        failed_ids.append(fallback_id)
+
+                resolved_names = []
+                for scanner_id in failed_ids:
+                    scanner_type = str(seen_ids.get(scanner_id, "policy"))
+                    scanner_name = scanner_id
+                    scanner_response = await http_get(
+                        f5_url + "/backend/v1/scanners/" + scanner_id,
+                        headers={"Authorization": "Bearer " + f5_key},
+                        timeout=10,
+                    )
+                    if scanner_response.get("success"):
+                        scanner_name = scanner_response.get("body", {}).get("scanner", {}).get("name", scanner_id)
+                    resolved_names.append(scanner_name + " (type=" + scanner_type + ")")
+
+                if resolved_names:
+                    return block("Blocked by F5 request scan: " + ", ".join(resolved_names))
                 return block("Blocked by F5 request scan")
+
             if outcome == "redacted":
                 redacted_input = data.get("redactedInput")
                 if redacted_input:
                     return modify(texts=[redacted_input])
                 return block("Request redacted by F5 but no redacted text returned")
+
             return allow()
 
   - guardrail_name: f5-response-scan
@@ -131,19 +163,51 @@ guardrails:
             )
             if not response["success"]:
                 return block("F5 response scan API error")
+
             data = response.get("body", {})
             result = data.get("result", {}) or {}
             outcome = lower(str(result.get("outcome", "")))
+
             if outcome in ["blocked", "flagged"]:
                 scanner_results = result.get("scannerResults", []) or []
-                if scanner_results:
-                    first = scanner_results[0]
-                    scanner_name = str(first.get("data", {}).get("type", first.get("scannerId", "policy")))
-                    return block("Blocked by F5 response scan: " + scanner_name)
+
+                failed_ids = []
+                seen_ids = {}
+                for item in scanner_results:
+                    item_outcome = lower(str(item.get("outcome", "")))
+                    if item_outcome == "failed":
+                        scanner_id = item.get("scannerId", "")
+                        if scanner_id and scanner_id not in seen_ids:
+                            seen_ids[scanner_id] = item.get("data", {}).get("type", "policy")
+                            failed_ids.append(scanner_id)
+
+                if not failed_ids and scanner_results:
+                    fallback_id = scanner_results[0].get("scannerId", "")
+                    if fallback_id:
+                        seen_ids[fallback_id] = scanner_results[0].get("data", {}).get("type", "policy")
+                        failed_ids.append(fallback_id)
+
+                resolved_names = []
+                for scanner_id in failed_ids:
+                    scanner_type = str(seen_ids.get(scanner_id, "policy"))
+                    scanner_name = scanner_id
+                    scanner_response = await http_get(
+                        f5_url + "/backend/v1/scanners/" + scanner_id,
+                        headers={"Authorization": "Bearer " + f5_key},
+                        timeout=10,
+                    )
+                    if scanner_response.get("success"):
+                        scanner_name = scanner_response.get("body", {}).get("scanner", {}).get("name", scanner_id)
+                    resolved_names.append(scanner_name + " (type=" + scanner_type + ")")
+
+                if resolved_names:
+                    return block("Blocked by F5 response scan: " + ", ".join(resolved_names))
                 return block("Blocked by F5 response scan")
+
             if outcome == "redacted":
                 redacted_output = data.get("redactedInput")
                 if redacted_output:
                     return modify(texts=[redacted_output])
                 return block("Response redacted by F5 but no redacted text returned")
+
             return allow()
